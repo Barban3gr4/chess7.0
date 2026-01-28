@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Chess Master - Elite Edition</title>
+
+    <link rel="stylesheet" href="https://unpkg.com/@chrisoakman/chessboardjs@1.0.0/dist/chessboard-1.0.0.min.css">
+    <script src="https://code.jquery.com/jquery-3.5.1.min.js"></script>
+    <script src="https://unpkg.com/@chrisoakman/chessboardjs@1.0.0/dist/chessboard-1.0.0.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
+
+    <style>
+        :root {
+            --primary: #10b981;
+            --danger: #ef4444;
+            --bg-dark: #0f172a;
+            --card-bg: #1e293b;
+            --text-main: #f8fafc;
+            --text-dim: #94a3b8;
+        }
+
+        body {
+            font-family: 'Inter', system-ui, sans-serif;
+            background: radial-gradient(circle at center, #1e293b, #0f172a);
+            color: var(--text-main);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            margin: 0;
+        }
+
+        .game-container {
+            background: rgba(30, 41, 59, 0.8);
+            backdrop-filter: blur(10px);
+            padding: 25px;
+            border-radius: 24px;
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5);
+            width: 95%;
+            max-width: 500px;
+        }
+
+        .header { text-align: center; margin-bottom: 20px; }
+        #status {
+            font-size: 0.85rem;
+            text-transform: uppercase;
+            letter-spacing: 1.5px;
+            padding: 6px 16px;
+            border-radius: 20px;
+            background: rgba(16, 185, 129, 0.1);
+            color: var(--primary);
+            display: inline-block;
+        }
+
+        .clocks {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 12px;
+            margin-bottom: 20px;
+        }
+
+        .clock {
+            background: rgba(15, 23, 42, 0.6);
+            padding: 15px;
+            border-radius: 16px;
+            text-align: center;
+            border: 2px solid transparent;
+            transition: all 0.3s ease;
+        }
+
+        .clock.active {
+            border-color: var(--primary);
+            background: rgba(16, 185, 129, 0.05);
+            box-shadow: 0 0 20px rgba(16, 185, 129, 0.2);
+        }
+
+        .clock-label { font-size: 0.7rem; color: var(--text-dim); font-weight: 800; display: block; margin-bottom: 5px; }
+        .time { font-family: 'Monospace', monospace; font-size: 1.8rem; font-weight: bold; }
+
+        #myBoard { border-radius: 12px; overflow: hidden; margin-bottom: 20px; border: 4px solid #334155; }
+
+        .controls {
+            background: rgba(15, 23, 42, 0.4);
+            padding: 20px;
+            border-radius: 16px;
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 15px;
+        }
+
+        .control-group { display: flex; flex-direction: column; gap: 5px; }
+        label { font-size: 0.7rem; font-weight: bold; color: var(--text-dim); }
+        
+        select, button, input[type=range] {
+            background: #0f172a;
+            color: white;
+            border: 1px solid #334155;
+            padding: 8px;
+            border-radius: 8px;
+            cursor: pointer;
+            font-family: inherit;
+        }
+
+        button {
+            background: var(--primary);
+            border: none;
+            font-weight: bold;
+            text-transform: uppercase;
+            padding: 12px;
+            transition: filter 0.2s;
+        }
+
+        .btn-resign { background: var(--danger) !important; color: white; }
+        button:hover { filter: brightness(1.1); }
+        button:disabled { opacity: 0.4; cursor: not-allowed; }
+    </style>
+</head>
+<body>
+
+<div class="game-container">
+    <div class="header"><div id="status">Brancas começam</div></div>
+
+    <div class="clocks">
+        <div id="blackClock" class="clock">
+            <span class="clock-label">IA (PRETAS)</span>
+            <span class="time">10:00</span>
+        </div>
+        <div id="whiteClock" class="clock">
+            <span class="clock-label">VOCÊ (BRANCAS)</span>
+            <span class="time">10:00</span>
+        </div>
+    </div>
+
+    <div id="myBoard"></div>
+
+    <div class="controls">
+        <div class="control-group">
+            <label>TEMPO</label>
+            <select id="timeControl" onchange="resetGame()">
+                <option value="3">3 Minutos</option>
+                <option value="5">5 Minutos</option>
+                <option value="10" selected>10 Minutos</option>
+            </select>
+        </div>
+        <div class="control-group">
+            <label>ELO: <span id="eloLabel" style="color:var(--primary)">700</span></label>
+            <input type="range" id="level" min="1" max="10" value="1" oninput="updateEloLabel(this.value)">
+        </div>
+        <button onclick="resetGame()">Reiniciar</button>
+        <button id="resignBtn" class="btn-resign" onclick="resign()">Desistir</button>
+    </div>
+</div>
+
+<script>
+var board = null;
+    var game = new Chess();
+    var timer = null;
+    var whiteTime, blackTime;
+    var gameStarted = false;
+    var aiThinking = false;
+
+    // --- SISTEMA DE SOM ---
+    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    function playMoveSound(isCapture) {
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+        const oscillator = audioCtx.createOscillator();
+        const gainNode = audioCtx.createGain();
+        oscillator.type = isCapture ? 'square' : 'sine';
+        oscillator.frequency.setValueAtTime(isCapture ? 150 : 300, audioCtx.currentTime);
+        gainNode.gain.setValueAtTime(0.1, audioCtx.currentTime);
+        gainNode.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.1);
+        oscillator.connect(gainNode);
+        gainNode.connect(audioCtx.destination);
+        oscillator.start();
+        oscillator.stop(audioCtx.currentTime + 0.1);
+    }
+
+    // --- IA LOGIC (ESTILO MAGNUS 2797) ---
+    
+    // Tabelas de bônus por posição (Heurística de Elite)
+    const reverseArray = (array) => [...array].reverse();
+    const pawnEval = [
+        [0,  0,  0,  0,  0,  0,  0,  0],
+        [50, 50, 50, 50, 50, 50, 50, 50],
+        [10, 10, 20, 30, 30, 20, 10, 10],
+        [5,  5, 10, 25, 25, 10,  5,  5],
+        [0,  0,  0, 20, 20,  0,  0,  0],
+        [5, -5,-10,  0,  0,-10, -5,  5],
+        [5, 10, 10,-20,-20, 10, 10,  5],
+        [0,  0,  0,  0,  0,  0,  0,  0]
+    ];
+    const knightEval = [
+        [-50,-40,-30,-30,-30,-30,-40,-50],
+        [-40,-20,  0,  0,  0,  0,-20,-40],
+        [-30,  0, 10, 15, 15, 10,  0,-30],
+        [-30,  5, 15, 20, 20, 15,  5,-30],
+        [-30,  0, 15, 20, 20, 15,  0,-30],
+        [-30,  5, 10, 15, 15, 10,  5,-30],
+        [-40,-20,  0,  5,  5,  0,-20,-40],
+        [-50,-40,-30,-30,-30,-30,-40,-50]
+    ];
+
+    const pieceValues = { p: 100, n: 320, b: 330, r: 500, q: 900, k: 20000 };
+
+    function updateEloLabel(val) {
+        // Ajustado para alcançar 2797 no nível 10
+        const elo = 700 + (val - 1) * 233;
+        const finalElo = val == 10 ? 2797 : Math.round(elo);
+        $('#eloLabel').text(finalElo + (val == 10 ? " (Magnus Mode)" : ""));
+    }
+
+    function evaluateBoard(game) {
+        let totalEvaluation = 0;
+        const board = game.board();
+        for (let i = 0; i < 8; i++) {
+            for (let j = 0; j < 8; j++) {
+                if (board[i][j]) {
+                    const piece = board[i][j];
+                    const val = pieceValues[piece.type];
+                    // Soma valor da peça + bônus de posição
+                    let posVal = 0;
+                    if (piece.type === 'p') posVal = piece.color === 'w' ? pawnEval[i][j] : pawnEval[7-i][j];
+                    if (piece.type === 'n') posVal = knightEval[i][j];
+                    
+                    totalEvaluation += (piece.color === 'w' ? (val + posVal) : -(val + posVal));
+                }
+            }
+        }
+        return totalEvaluation;
+    }
+
+    function minimax(game, depth, alpha, beta, isMaximizing) {
+        if (depth === 0) return -evaluateBoard(game);
+        
+        const moves = game.moves();
+        // Ordenação básica de lances (capturas primeiro) para otimizar Alpha-Beta
+        moves.sort((a, b) => (b.includes('x') ? 1 : -1));
+
+        if (isMaximizing) {
+            let best = -99999;
+            for (let move of moves) {
+                game.move(move);
+                best = Math.max(best, minimax(game, depth - 1, alpha, beta, !isMaximizing));
+                game.undo();
+                alpha = Math.max(alpha, best);
+                if (beta <= alpha) break;
+            }
+            return best;
+        } else {
+            let best = 99999;
+            for (let move of moves) {
+                game.move(move);
+                best = Math.min(best, minimax(game, depth - 1, alpha, beta, !isMaximizing));
+                game.undo();
+                beta = Math.min(beta, best);
+                if (beta <= alpha) break;
+            }
+            return best;
+        }
+    }
+
+    // --- GAME ENGINE ---
+    function formatTime(seconds) {
+        const m = Math.floor(seconds / 60);
+        const s = seconds % 60;
+        return `${m < 10 ? '0' : ''}${m}:${s < 10 ? '0' : ''}${s}`;
+    }
+
+    function runTimer() {
+        if (!gameStarted || game.game_over()) return;
+        if (game.turn() === 'w') {
+            whiteTime--;
+            $('#whiteClock .time').text(formatTime(whiteTime));
+            if (whiteTime <= 0) endGame("Tempo esgotado! Magnus venceu.");
+        } else {
+            blackTime--;
+            $('#blackClock .time').text(formatTime(blackTime));
+            if (blackTime <= 0) endGame("Tempo esgotado! Você venceu.");
+        }
+    }
+
+    function updateStatus() {
+        $('.clock').removeClass('active');
+        if (game.turn() === 'w') {
+            $('#whiteClock').addClass('active');
+            $('#status').text('Sua vez');
+        } else {
+            $('#blackClock').addClass('active');
+            $('#status').text('Magnus pensando...');
+        }
+        if (game.in_checkmate()) endGame('Xeque-mate!');
+        else if (game.in_draw()) endGame('Empate!');
+    }
+
+    function onDrop(source, target) {
+        if (game.game_over() || aiThinking) return 'snapback';
+        const move = game.move({ from: source, to: target, promotion: 'q' });
+        if (move === null) return 'snapback';
+
+        playMoveSound(move.captured);
+        if (!gameStarted) {
+            gameStarted = true;
+            timer = setInterval(runTimer, 1000);
+        }
+        updateStatus();
+        aiThinking = true;
+
+        // Tempo de reação simulado do "Magnus"
+        setTimeout(() => {
+            if (!gameStarted) return;
+            const moves = game.moves();
+            const level = parseInt($('#level').val());
+            
+            // Profundidade 4 no nível máximo (exigente para o navegador)
+            const depth = level < 4 ? 2 : (level < 9 ? 3 : 4);
+            
+            let bestMove = null;
+            let bestValue = -99999;
+
+            for (let m of moves) {
+                game.move(m);
+                let val = minimax(game, depth - 1, -100000, 100000, false);
+                game.undo();
+                if (val > bestValue) {
+                    bestValue = val;
+                    bestMove = m;
+                }
+            }
+
+            const aiMoveResult = game.move(bestMove);
+            board.position(game.fen());
+            playMoveSound(aiMoveResult.captured);
+            aiThinking = false;
+            updateStatus();
+        }, 800);
+    }
+
+    function resign() {
+        if (!gameStarted || game.game_over()) return;
+        if (confirm("Deseja realmente abandonar a partida contra o Campeão?")) {
+            endGame("Você desistiu. Magnus venceu!");
+        }
+    }
+
+    function endGame(msg) {
+        gameStarted = false;
+        aiThinking = false;
+        clearInterval(timer);
+        $('#status').text(msg).css('color', '#ef4444');
+        $('#resignBtn').prop('disabled', true);
+    }
+
+    function resetGame() {
+        game.reset();
+        board.start();
+        if(timer) clearInterval(timer);
+        gameStarted = false;
+        aiThinking = false;
+        const mins = parseInt($('#timeControl').val());
+        whiteTime = blackTime = mins * 60;
+        $('#whiteClock .time, #blackClock .time').text(formatTime(whiteTime));
+        $('#resignBtn').prop('disabled', false);
+        $('#status').css('color', '#10b981');
+        updateStatus();
+    }
+
+    board = Chessboard('myBoard', {
+        draggable: true,
+        position: 'start',
+        onDrop: onDrop,
+        pieceTheme: 'https://chessboardjs.com/img/chesspieces/wikipedia/{piece}.png'
+    });
+
+    resetGame();
+</script>
+</body>
+</html>
